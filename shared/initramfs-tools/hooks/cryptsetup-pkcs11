@@ -22,7 +22,7 @@ if [ -x /usr/sbin/pcscd ]; then
 fi
 
 # copy binaries and dynamic links to initramfs
-find /usr/lib/x86_64-linux-gnu -maxdepth 1 \
+find /usr/lib/x86_64-linux-gnu -type f \
     \(\
 		-name "libpcsclite*.so*" -o \
 		-name "libusb*" -o \
