@@ -1,0 +1,10 @@
+  @{PROC}/@{pid}/fdinfo/* r,
+  @{PROC}/@{pid}/fdinfo/ r,
+  
+  # D-Bus access to PolicyKit
+  dbus send
+    bus=system
+    interface="org.freedesktop.PolicyKit1.Authority"
+    member="CheckAuthorization"
+    peer=(label=unconfined),
+  
