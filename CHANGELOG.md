@@ -1,3 +1,15 @@
+## 0.21.0 (2026-11-28)
+
+### Feat
+
+- **smartcard**: add PIV-backed RSA-OAEP encrypt and decrypt scripts
+
+### Fix
+
+- **polkit**: allow snapd manage for active local user as workaround for pam_pkcs11 failure
+- **initramfs**: limit filter to files only
+- **hiram**: restore smartcard PAM auth on Ubuntu 26.04
+
 ## 0.20.2 (2026-11-27)
 
 ### Fix
