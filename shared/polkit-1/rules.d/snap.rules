@@ -1,0 +1,21 @@
+polkit.addRule(function(action, subject) {
+    const allowedActions = [
+        "io.snapcraft.snapd.manage",
+    ];
+
+    const allowedUids = [
+        1000, 
+    ];
+
+    if (allowedActions.indexOf(action.id) === -1)
+	return undefined;
+
+    if (subject.local && subject.user === "root")
+	return polkit.Result.YES;
+
+    if (subject.local && subject.active &&
+        allowedUids.indexOf(subject.uid) !== -1) {
+        return polkit.Result.YES;
+    }
+});
+
