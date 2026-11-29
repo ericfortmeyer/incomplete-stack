@@ -1,0 +1,87 @@
+#!/bin/sh
+# piv-encrypt: RSA-OAEP (SHA-256, MGF1-SHA-256, empty label) to the PIV 9A key.
+# Usage: piv-encrypt [-o OUTFILE] [INFILE]
+#        Reads stdin if INFILE is omitted. Writes binary ciphertext to stdout if no -o.
+set -eu
+
+PKCS11_MODULE=/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so
+MAX_PLAINTEXT=190   # 256-byte modulus - 2*32 (SHA-256) - 2
+
+usage() {
+    echo "Usage: piv-encrypt [-o OUTFILE] [INFILE]" >&2
+    exit 2
+}
+
+die() {
+    echo "piv-encrypt: $*" >&2
+    exit 1
+}
+
+out=""
+while getopts ":o:h" opt; do
+    case $opt in
+        o) out=$OPTARG ;;
+        *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
+in=${1:--}
+
+wpid=""
+tmpdir=""
+
+cleanup() {
+    if [ -n "$wpid" ]; then
+        kill "$wpid" 2>/dev/null || :
+    fi
+    if [ -n "$tmpdir" ]; then
+        rm -rf "$tmpdir"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Read input, preserving trailing newlines.
+data=$(cat -- "$in"; printf x)
+data=${data%x}
+
+size=$(printf '%s' "$data" | wc -c | tr -d ' ')
+[ "$size" -gt 0 ] || die "empty input"
+[ "$size" -le "$MAX_PLAINTEXT" ] || die "input is ${size} bytes; RSA-OAEP limit is ${MAX_PLAINTEXT} bytes"
+
+# Private temp dir holds only a named pipe; the PEM passes through it and is never stored.
+tmpdir=$(mktemp -d) || die "cannot create temporary directory"
+chmod 700 "$tmpdir"
+fifo="$tmpdir/pubkey.pem"
+mkfifo -m 600 "$fifo"
+
+# Writer: card public key -> PEM -> fifo. Runs in background until openssl reads it.
+ssh-keygen -D "$PKCS11_MODULE" \
+    | awk 'NR==1' \
+    | ssh-keygen -e -m PKCS8 -f /dev/stdin > "$fifo" &
+wpid=$!
+
+encrypt() {
+    printf '%s' "$data" | openssl pkeyutl -encrypt -pubin \
+        -inkey "$fifo" \
+        -pkeyopt rsa_padding_mode:oaep \
+        -pkeyopt rsa_oaep_md:sha256 \
+        -pkeyopt rsa_mgf1_md:sha256
+}
+
+if [ -n "$out" ]; then
+    umask 077
+    if ! encrypt > "$out"; then
+        rm -f "$out"
+        die "encryption failed"
+    fi
+    echo "piv-encrypt: wrote ${out}" >&2
+else
+    if ! encrypt; then
+        die "encryption failed"
+    fi
+fi
+
+wait "$wpid" || die "could not read public key from card"
+wpid=""
+
