@@ -1,0 +1,146 @@
+#!/bin/sh
+# piv-decrypt: RSA-OAEP (SHA-256, MGF1-SHA-256, empty label) decryption using the PIV 9A key.
+# Raw RSA runs on the card; OAEP unwrapping runs in this script.
+# Usage: piv-decrypt [-o OUTFILE] [INFILE]
+#        Reads stdin if INFILE is omitted. Writes plaintext to stdout if no -o.
+set -eu
+
+# PKCS#11 URI for the 9A key through the pkcs11 provider. Match the form that
+# worked for your raw-decryption test, or override with PIV_KEY_URI.
+KEY_URI=${PIV_KEY_URI:-"pkcs11:id=%01;type=private"}
+OPENSSL_MODULES=/usr/lib/x86_64-linux-gnu/ossl-modules
+
+# SHA-256 of the empty label
+LHASH=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+K=256          # modulus length in bytes (2048-bit key)
+HLEN=32        # SHA-256 output length
+DBLEN=$((K - HLEN - 1))   # 223
+
+usage() {
+    echo "Usage: piv-decrypt [-o OUTFILE] [INFILE]" >&2
+    exit 2
+}
+
+die() {
+    echo "piv-decrypt: $*" >&2
+    exit 1
+}
+
+out=""
+while getopts ":o:h" opt; do
+    case $opt in
+        o) out=$OPTARG ;;
+        *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
+in=${1:--}
+
+tmpdir=$(mktemp -d) || die "cannot create temporary directory"
+chmod 700 "$tmpdir"
+cleanup() {
+    rm -rf "$tmpdir"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# MGF1 with SHA-256: mgf1 SEEDFILE LENGTH OUTFILE
+mgf1() {
+    seedf=$1
+    len=$2
+    outf=$3
+    raw="$tmpdir/mgf_raw"
+    : > "$raw"
+    i=0
+    while [ "$(wc -c < "$raw" | tr -d ' ')" -lt "$len" ]; do
+        {
+            cat -- "$seedf"
+            printf '\000\000\000'
+            printf '%b' "\\0$(printf '%03o' "$i")"
+        } | openssl dgst -sha256 -binary >> "$raw"
+        i=$((i + 1))
+    done
+    dd if="$raw" of="$outf" bs=1 count="$len" 2>/dev/null
+}
+
+# Bytewise XOR of two files of equal length: xor_files A B OUT
+xor_files() {
+    od -An -v -tu1 "$1" | tr -s ' ' '\n' | grep -v '^$' > "$tmpdir/xa"
+    od -An -v -tu1 "$2" | tr -s ' ' '\n' | grep -v '^$' > "$tmpdir/xb"
+    paste -d ' ' "$tmpdir/xa" "$tmpdir/xb" | while read -r x y; do
+        printf '%b' "\\0$(printf '%03o' "$((x ^ y))")"
+    done > "$3"
+}
+
+# Convert a hex string to binary on stdout
+hex2bin() {
+    h=$1
+    while [ -n "$h" ]; do
+        b=${h%"${h#??}"}
+        h=${h#??}
+        printf '%b' "\\0$(printf '%03o' "0x$b")"
+    done
+}
+
+# Read ciphertext
+cipher="$tmpdir/cipher"
+cat -- "$in" > "$cipher"
+csize=$(wc -c < "$cipher" | tr -d ' ')
+[ "$csize" -eq "$K" ] || die "ciphertext is ${csize} bytes; expected ${K}"
+
+# Raw RSA decryption on the card (no padding removed)
+em="$tmpdir/em"
+openssl pkeyutl \
+    -provider-path /usr/lib/x86_64-linux-gnu/ossl-modules \
+    -provider pkcs11 \
+    -decrypt \
+    -inkey "$KEY_URI" \
+    -pkeyopt rsa_padding_mode:none \
+    -in "$cipher" -out "$em" || die "card decryption failed"
+
+# EM = 0x00 || maskedSeed (32 bytes) || maskedDB (223 bytes)
+first=$(od -An -v -tu1 -N1 "$em" | tr -d ' ')
+[ "$first" = 0 ] || die "invalid OAEP encoding (wrong key or corrupted data)"
+
+maskedseed="$tmpdir/maskedseed"
+maskeddb="$tmpdir/maskeddb"
+dd if="$em" of="$maskedseed" bs=1 skip=1 count="$HLEN" 2>/dev/null
+dd if="$em" of="$maskeddb" bs=1 skip=$((1 + HLEN)) count="$DBLEN" 2>/dev/null
+
+# seed = maskedSeed XOR MGF1(maskedDB, hLen)
+mgf1 "$maskeddb" "$HLEN" "$tmpdir/seedmask"
+xor_files "$maskedseed" "$tmpdir/seedmask" "$tmpdir/seed"
+
+# DB = maskedDB XOR MGF1(seed, k - hLen - 1)
+mgf1 "$tmpdir/seed" "$DBLEN" "$tmpdir/dbmask"
+xor_files "$maskeddb" "$tmpdir/dbmask" "$tmpdir/db"
+
+# DB = lHash || PS (zero bytes) || 0x01 || M
+hex=$(od -An -v -tx1 "$tmpdir/db" | tr -d ' \n')
+case $hex in
+    "$LHASH"*) ;;
+    *) die "OAEP label hash mismatch (wrong key or corrupted data)" ;;
+esac
+rest=${hex#"$LHASH"}
+
+while :; do
+    case $rest in
+        00*) rest=${rest#00} ;;
+        *) break ;;
+    esac
+done
+
+case $rest in
+    01*) rest=${rest#01} ;;
+    *) die "invalid OAEP padding (no 0x01 separator)" ;;
+esac
+
+# Emit the message
+if [ -n "$out" ]; then
+    umask 077
+    hex2bin "$rest" > "$out"
+    echo "piv-decrypt: wrote ${out}" >&2
+else
+    hex2bin "$rest"
+fi
+
