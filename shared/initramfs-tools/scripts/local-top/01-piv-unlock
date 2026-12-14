@@ -18,11 +18,12 @@ esac
 luks_unlock() {
 	case "$CRYPTTAB_OPTIONS" in
 		*luks*)
-			/usr/sbin/cryptsetup --token-only open "$CRYPTTAB_SOURCE" "$CRYPTTAB_NAME" --tries 10
-		  	;;
-                *)
-		    return 0
-		    ;;
+			/usr/sbin/cryptsetup --token-only --token-id 1 open "$CRYPTTAB_SOURCE" "$CRYPTTAB_NAME" --tries 8 ||
+			/usr/sbin/cryptsetup --token-only --token-id 2 open "$CRYPTTAB_SOURCE" "$CRYPTTAB_NAME" --tries 3 || true
+			;;
+		*)
+			return 0
+			;;
 	esac
 }
 
