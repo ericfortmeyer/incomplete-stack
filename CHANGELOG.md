@@ -1,3 +1,13 @@
+## 0.22.0 (2026-12-13)
+
+### Feat
+
+- **initramfs**: add TPM2 unlock fallback after PIV
+
+### Fix
+
+- **initramfs**: correct pkcs11 hook filename typo
+
 ## 0.21.0 (2026-11-28)
 
 ### Feat
