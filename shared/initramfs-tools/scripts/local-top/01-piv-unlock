@@ -2,7 +2,7 @@
 
 set -e
 
-PREREQ="00-opensc-pksc11-luks"
+PREREQ="00-opensc-pkcs11-luks"
 prereqs() {
 	echo "$PREREQ"
 }
