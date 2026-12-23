@@ -38,13 +38,15 @@ architecture-beta
     hiram:T --> B:registryMirror
     samson:B --> T:registryMirror
     dockerd:B --> T:coldStorage
-    registryMirror:R --> L:privRegistry
+    dockerd:R --> L:privRegistry
     registryMirror:R --> L:publicRegistry
 ```
 
 ## Registry Mirror
 
 I used to think slow image pulls were just part of the Docker experience—something you lived with. Then I stumbled on registry mirrors and realized how easy it was to set one up. The real win showed up once Hiram and Samson were both pulling images: instead of each workstation downloading the same layers independently, they now share them through the mirror on Gödel. It's a small detail, but across dozens of pulls a week, it adds up—especially if your upstream connection is flaky or slow.
+
+The mirror only covers Docker Hub images; `registry-mirrors` in dockerd's config applies solely to `registry-1.docker.io`. Images from other registries (like the team's private registry) are pulled directly by the daemon and are only cached in Gödel's image store and build cache. The mirror is served over plain HTTP (listed in `insecure-registries`), which is acceptable because Gödel is reachable only on the homelab LAN. That LAN also has plenty of appliances I don't fully trust, so putting TLS in front of the mirror is a possible later step.
 
 ## The Shared Daemon: Intentional Centralization
 
@@ -56,13 +58,38 @@ I used to think slow image pulls were just part of the Docker experience—somet
 
 **Logging**: Using the local driver instead of the default json-file for better performance under container volume.
 
+## How Workstations Reach the Daemon
+
+**Problem**: devspace builds talk to Docker through the Docker Go SDK, which ignores Docker contexts and cannot dial `ssh://` endpoints by itself. The docker CLI adds SSH support via a helper that the SDK doesn't have. With only an `ssh://` context available, devspace couldn't find a daemon and fell back to an in-cluster registry.
+
+**Solution**: A systemd user unit on Samson, `godel-docker-tunnel.service`, holds one SSH connection that forwards Gödel's `/var/run/docker.sock` to `$XDG_RUNTIME_DIR/godel-docker.sock`. See the repo copy at [`../hosts/samson/config/systemd/user/godel-docker-tunnel.service`](../hosts/samson/config/systemd/user/godel-docker-tunnel.service).
+
+Docker contexts on Samson:
+
+| Context | Endpoint | Use |
+| ---- | ---- | ---- |
+| `godel-tunnel` (active) | `unix:///run/user/1000/godel-docker.sock` | Everyday CLI and devspace; reuses the tunnel's connection |
+| `godel` | `ssh://efortmeyer@godel` | Fallback when the tunnel is down or being debugged |
+| `samson` / `default` | `unix:///var/run/docker.sock` | Samson's own daemon, now disabled (`docker.service` and `docker.socket`) so nothing builds on the SSD by accident |
+
+The zsh `devspace` wrapper sets `DOCKER_HOST` to the tunnel socket when a godel context is active, and refuses to run when the socket is missing, so devspace never silently falls back. See [`../hosts/samson/config/zsh/devspace.zsh`](../hosts/samson/config/zsh/devspace.zsh).
+
+**Trade-off**: The tunnel authenticates with the PIV smartcard key through the SSH agent and runs in BatchMode, so after a reboot it cannot connect until the card key is loaded with `ssh-add -s`. The unit backs off its retries so it doesn't hammer Gödel with failed logins meanwhile. See [`./smartcard-ssh.md`](./smartcard-ssh.md).
+
 ## Cold Storage Strategy
 
 **Problem**: Gödel has limited fast storage. Dev servers benefit from SSD speed, but Docker artifacts (images, build cache, logs, backups) don't need that optimization and writes there waste SSD lifespan.
 
 **Solution**: Split storage by access pattern. **500GB SSD for hot workloads** (dev server containers that need I/O speed). **1TB HDD for cold artifacts**—images, build cache, logs, and backups. These are mostly write-once or append-only; HDD handles them fine.
 
-**Trade-off**: Image builds and container reads from HDD are slower than SSD. But for Samson's workflow, containers are ephemeral dev pods pushed to ECR anyway. If runtime speed becomes an issue, bind mount hot data to the SSD instead. The lifespan savings on SSD and overall cost reduction make it worth the trade.
+**Trade-off**: The real cost turned out to be build-context size, not the disk. Builds send their whole context to Gödel, which unpacks it onto the HDD. Measured with `devspace dev -b`:
+
+| Image | Context before | Load time before | Context after | Load time after |
+| ---- | ---- | ---- | ---- | ---- |
+| jws-web-app | 837 MB | 18.8 s | 23.75 MB | 1.5 s |
+| jws-backend | 261 MB | 11.2 s | 8.87 MB | 1.3 s |
+
+The SSH link itself carried about 90 MB/s, so most of the remaining time was most likely the HDD unpacking thousands of small files. Allowlisting `.dockerignore` files (send only what the Dockerfile copies) removed nearly all of it, so builds from cold storage now cost about 1.5 s. For work projects' ephemeral dev pods pushed to ECR anyway, that's completely acceptable. If runtime speed becomes an issue, bind mount hot data to the SSD instead. The lifespan savings on SSD and overall cost reduction make it worth the trade.
 
 ## Btrfs Storage Driver
 

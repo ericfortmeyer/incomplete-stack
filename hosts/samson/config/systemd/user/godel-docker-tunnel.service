@@ -1,0 +1,25 @@
+[Unit]
+Description=SSH tunnel to the Docker socket on godel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# %t expands to $XDG_RUNTIME_DIR (/run/user/<uid>), so the socket is %t/godel-docker.sock
+# -S none keeps this tunnel out of ControlMaster multiplexing (see Host godel in ~/.ssh/config)
+ExecStart=/usr/bin/ssh -NT -S none \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o StreamLocalBindUnlink=yes \
+  -L %t/godel-docker.sock:/var/run/docker.sock \
+  efortmeyer@godel
+ExecStopPost=/usr/bin/rm -f %t/godel-docker.sock
+Restart=always
+# Back off while the smartcard key is not yet in the agent (systemd 254+)
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=300
+
+[Install]
+WantedBy=default.target

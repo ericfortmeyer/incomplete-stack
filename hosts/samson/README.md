@@ -30,6 +30,24 @@ If/when desired:
 - `shared/dotfiles/vscode_extensions.txt` (Org A-specific if needed)
 - Any small convenience scripts (not required)
 
+## Docker
+
+Samson does not run its own Docker daemon (disabled). Builds go to Gödel's daemon over an SSH tunnel. Configuration files:
+
+- [`config/systemd/user/godel-docker-tunnel.service`](./config/systemd/user/godel-docker-tunnel.service) — installed to `~/.config/systemd/user/`
+- [`config/zsh/devspace.zsh`](./config/zsh/devspace.zsh) — sourced from `~/.zshrc`
+
+To set up:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now godel-docker-tunnel.service
+docker context create godel-tunnel --docker "host=unix://$XDG_RUNTIME_DIR/godel-docker.sock" --description "Remote daemon on godel via godel-docker-tunnel.service"
+docker context use godel-tunnel
+```
+
+See [`../../docs/docker-architecture.md#how-workstations-reach-the-daemon`](../../docs/docker-architecture.md#how-workstations-reach-the-daemon) for the design rationale.
+
 ## Notes
 
 - Keep Samson changes low-touch: stable projects/a environment.
