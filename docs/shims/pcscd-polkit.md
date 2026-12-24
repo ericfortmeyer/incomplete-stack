@@ -18,7 +18,7 @@ Until the root cause is fixed, the smartcard PAM path cannot complete for these 
 
 ### Upstream bug report
 
-Bug report: _link to be added_ <!-- TODO(efortmeyer): replace with the polkit bug report URL -->
+Bug report: [polkit-agent-helper sandbox breaks pam_pkcs11: get_random_value() open(/dev/urandom) EPERM](https://bugs.launchpad.net/ubuntu/+source/policykit-1/+bug/2193982)
 
 The failure was reported upstream against polkit. The bug stops `polkit-agent-helper-1` from completing `pam_pkcs11` smartcard authentication, so any polkit action that needs authentication fails for a smartcard user. On this workstation that showed up as Software Updater and App Center being unable to install, remove or refresh snaps (`io.snapcraft.snapd.manage`), which is why the workaround rule below exists.
 
