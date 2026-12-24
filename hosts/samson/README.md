@@ -2,7 +2,7 @@
 
 Samson is dedicated to projects/a development work.
 
-- Ubuntu 24.04.3 LTS
+- Ubuntu 26.04.1 LTS
 - VS Code + Teams
 - Node projects (NestJS + React/Vite; sometimes Angular + NestJS)
 - Containers are not typically run locally:
