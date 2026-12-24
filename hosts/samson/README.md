@@ -40,7 +40,7 @@ Samson does not run its own Docker daemon (disabled). Builds go to Gödel's daem
 To set up:
 
 ```bash
-systemctl --user daemon-reload
+systemctl --user edit --force --full godel-docker-tunnel.service
 systemctl --user enable --now godel-docker-tunnel.service
 docker context create godel-tunnel --docker "host=unix://$XDG_RUNTIME_DIR/godel-docker.sock" --description "Remote daemon on godel via godel-docker-tunnel.service"
 docker context use godel-tunnel
