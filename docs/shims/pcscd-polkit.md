@@ -16,6 +16,16 @@ The denied `open()` indicates the polkit agent helper process lacks permission t
 
 Until the root cause is fixed, the smartcard PAM path cannot complete for these requests.
 
+### Upstream bug report
+
+Bug report: [polkit-agent-helper sandbox breaks pam_pkcs11: get_random_value() open(/dev/urandom) EPERM](https://bugs.launchpad.net/ubuntu/+source/policykit-1/+bug/2193982)
+
+The failure was reported upstream against polkit. The bug stops `polkit-agent-helper-1` from completing `pam_pkcs11` smartcard authentication, so any polkit action that needs authentication fails for a smartcard user. On this workstation that showed up as Software Updater and App Center being unable to install, remove or refresh snaps (`io.snapcraft.snapd.manage`), which is why the workaround rule below exists.
+
+A lead for the root cause: the polkit-agent-helper(8) man page (https://man.archlinux.org/man/polkit-agent-helper.8.en) says newer polkit releases run the helper as a sandboxed, socket-activated systemd service, and that PAM modules which need more access must ship a systemd drop-in override for it. A sandbox that blocks the helper from opening the random source would produce the `open() failed: Operation not permitted` error above. This has not been confirmed on this machine.
+
+Remove the workaround rule (`shared/polkit-1/rules.d/snap.rules`) once the bug is fixed and smartcard authentication works for polkit again.
+
 ### Workaround
 
 The drop file below grants the `io.snapcraft.snapd.manage` action without a password prompt to two cases:
@@ -50,7 +60,7 @@ The rule is scoped to a single action identifier. Other polkit actions still use
 
 ### Tradeoff
 
-This rule removes an authentication requirement for snap management. Any process running as user 1000 in the active local session can install, remove, or refresh snaps without authenticating. This is an accepted risk on a single-user workstation, but it should be removed once the `pam_pkcs11` random-value failure is fixed. Snap changes can execute code with elevated privileges, so the rule should be reviewed if the account is shared or the workstation is used by others.
+This rule removes an authentication requirement for snap management. Any process running as user 1000 in the active local session can install, remove, or refresh snaps without authenticating. This is an accepted risk on a single-user workstation, but it should be removed once the upstream bug (see [Upstream bug report](#upstream-bug-report)) is fixed. Snap changes can execute code with elevated privileges, so the rule should be reviewed if the account is shared or the workstation is used by others.
 
 ### Verification
 
